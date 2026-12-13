@@ -1,0 +1,7 @@
+mujoco>=3.3
+numpy
+scipy
+matplotlib
+imageio
+fast-simplification
+imageio-ffmpeg

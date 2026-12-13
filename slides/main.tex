@@ -1,0 +1,153 @@
+\documentclass[aspectratio=169]{beamer}
+\mode<presentation>
+{
+  \usetheme{NYU}
+  \usecolortheme{default}
+  \usefonttheme{default}
+  \setbeamertemplate{navigation symbols}{}
+  \setbeamertemplate{caption}[numbered]
+}
+
+\usepackage[english]{babel}
+\usepackage[utf8]{inputenc}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{multimedia}
+
+% Clickable video: poster image that plays the file when clicked.
+% Plays in Acrobat and Okular; Preview and browser viewers show only the poster.
+\newcommand{\video}[4]{\movie[width=#1,height=#2,showcontrols]{\includegraphics[width=#1,height=#2]{#3}}{#4}}
+
+\newcommand{\refnote}[1]{{\scriptsize\color{gray}[#1]}}
+
+\title[Hopping-Rover Simulator for Bennu]{Simulating Consequential Actions Under Uncertainty}
+\subtitle{A Hopping-Rover Simulator for Asteroid Bennu}
+\author{Kevin Angers}
+\institute{ROB-GY 6403 Autonomous Space Robotics --- Project 1\\NYU Tandon School of Engineering}
+\date{\today}
+\titlegraphic{\hfill\includegraphics[height=1.5cm]{nyu_stacked_color}}
+
+\begin{document}
+
+\begin{frame}
+  \titlepage
+\end{frame}
+
+\section{Motivation}
+
+\begin{frame}{Why hopping is a consequential action}
+\begin{columns}[T]
+\begin{column}{0.5\textwidth}
+\begin{itemize}
+  \item Bennu's gravity is $\sim 7\times10^{-5}$~m/s$^2$: wheels get almost no traction
+  \item Hopping covers ground cheaply, but once launched the rover \alert{cannot change its path}
+  \item Errors in gravity, spin or surface properties become errors in where it lands
+  \item Prior hoppers: MINERVA-II1 and MASCOT on Ryugu, Hedgehog \refnote{Yoshikawa 2022; Hockman 2017}
+\end{itemize}
+\vskip 0.3cm
+\begin{block}{Concept of operations}
+\small 1~kg, 10~cm cube rover. Nominal hop: 2~cm/s, 45$^\circ$ elevation, toward local east from 30$^\circ$\,N. Ends when it settles ($<1$~mm/s for 20~s) or escapes.
+\end{block}
+\end{column}
+\begin{column}{0.45\textwidth}
+\centering
+\includegraphics[height=0.78\textheight]{fig_conops.png}\\
+{\scriptsize One simulated hop: 14~min first flight, 12 bounces, rest 113~m away}
+\end{column}
+\end{columns}
+\end{frame}
+
+\section{Method}
+
+\begin{frame}{Dynamics added to MuJoCo}
+MuJoCo's uniform gravity is turned off and replaced with three models:
+\vskip 0.2cm
+\begin{itemize}
+  \item \textbf{Polyhedron gravity:} exact field of Bennu's 3\,000-face shape model at constant density \refnote{Werner \& Scheeres 1997}
+  \[
+  \mathbf a_g(\mathbf r) = -G\sigma\textstyle\sum_{e} L_e\,\mathbf E_e\mathbf r_e
+  + G\sigma\sum_{f}\omega_f\,\mathbf F_f\mathbf r_f
+  \]
+  \item \textbf{Rotating frame:} simulate in the asteroid-fixed frame (spin period 4.296~h)
+  \[
+  \ddot{\mathbf r} = \mathbf a_g(\mathbf r) - 2\boldsymbol\omega\times\mathbf v
+  - \boldsymbol\omega\times(\boldsymbol\omega\times\mathbf r)
+  \]
+  Not small on Bennu: centrifugal is 2/3 of gravity at the equator, Coriolis exceeds gravity at 10~cm/s
+  \item \textbf{Calibrated contact:} push-only spring-damper with a closed-form restitution $e(\zeta)$, inverted so $e$ and friction $\mu$ are set directly
+\end{itemize}
+\vskip 0.1cm
+{\small Check: the Jacobi integral $J = \tfrac12|\mathbf v|^2 + U(\mathbf r) - \tfrac12|\boldsymbol\omega\times\mathbf r|^2$ is conserved; plain energy is not.}
+\end{frame}
+
+\section{Results}
+
+\begin{frame}{Experiment 1: Validation}
+\centering
+\includegraphics[width=0.88\textwidth]{fig1_combined.png}
+\vskip 0.2cm
+\begin{itemize}
+  \item 1~h contact-free flight against DOP853 at tolerance $10^{-12}$
+  \item First-order convergence in $\Delta t$: 2.9~cm error at $\Delta t = 0.1$~s
+  \item $J$ held to $<3\times10^{-5}$ while plain energy changes by over 100\%
+  \item Contact tests match the model within 0.025 in $e$ and 3\% in $\mu g$
+\end{itemize}
+\end{frame}
+
+\begin{frame}{Experiment 2: Irregular gravity and rotation}
+\centering
+\includegraphics[width=0.85\textwidth]{fig2_gravity_rotation.png}
+\vskip 0.1cm
+\begin{itemize}
+  \item First-flight time vs.\ sphere, no rotation: irregular gravity $+19\%$, rotation $2.19\times$, both $2.65\times$
+  \item After landing, rotation steepens the effective slope from 4.3$^\circ$ to 24.2$^\circ$ (friction angle 26.6$^\circ$)
+  \item The rover slides \alert{$\sim$100~m toward the equator}, vs.\ 10--17~m without rotation
+\end{itemize}
+\end{frame}
+
+\begin{frame}{Experiment 3: Contact uncertainty}
+\centering
+\includegraphics[width=0.85\textwidth]{fig3_monte_carlo.png}
+\vskip 0.1cm
+\begin{itemize}
+  \item 50 identical launches, $e\sim U[0.2,0.8]$, $\mu\sim U[0.1,0.9]$, random attitude
+  \item First touchdown identical to 1~cm; all spread enters at contact
+  \item Settled runs rest \alert{42--210~m} from the site (median 109~m)
+  \item 7 of 50 still moving at 4~h: low friction on remaining slopes, or high restitution
+\end{itemize}
+\end{frame}
+
+\section{Conclusion}
+
+\begin{frame}{Conclusion and next steps}
+\begin{itemize}
+  \item Polyhedron gravity, rotating-frame dynamics and calibrated contact give a validated hopping simulator in MuJoCo
+  \item Rotation dominates hop outcomes on Bennu, both in flight and after landing
+  \item The ballistic flight is predictable; \alert{the surface is not}: unknown $e$ and $\mu$ spread outcomes over $>150$~m and can leave the rover unable to stop
+\end{itemize}
+\vskip 0.5cm
+\begin{block}{Project 2}
+A rover that estimates $e$ and $\mu$ from its own bounces before choosing its next hop.
+\end{block}
+\end{frame}
+
+\section{Videos}
+
+\begin{frame}{Video: one hop under four models}
+\centering
+\video{9.6cm}{5.4cm}{videos/exp2_hops_poster.png}{videos/exp2_hops.mp4}
+\vskip 0.1cm
+{\scriptsize Experiment 2 time-lapse (300$\times$). Click to play.}
+\end{frame}
+
+\begin{frame}{Video: follow camera}
+\centering
+\video{4.8cm}{2.7cm}{videos/exp2_follow_0_poster.png}{videos/exp2_follow_0.mp4}\hspace{0.15cm}%
+\video{4.8cm}{2.7cm}{videos/exp2_follow_1_poster.png}{videos/exp2_follow_1.mp4}\\[0.15cm]
+\video{4.8cm}{2.7cm}{videos/exp2_follow_2_poster.png}{videos/exp2_follow_2.mp4}\hspace{0.15cm}%
+\video{4.8cm}{2.7cm}{videos/exp2_follow_3_poster.png}{videos/exp2_follow_3.mp4}
+\vskip 0.1cm
+{\scriptsize Chase camera on the rover; inset shows the full path. Click any panel to play.}
+\end{frame}
+
+\end{document}

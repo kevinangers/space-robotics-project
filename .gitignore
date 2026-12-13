@@ -1,0 +1,18 @@
+# environment and caches
+.venv/
+__pycache__/
+*.pyc
+.DS_Store
+MUJOCO_LOG.TXT
+
+# Project 2 outputs: runs, evaluations, renders (regenerate with the scripts)
+proj2/out/
+
+# large media and archives (Project 1 videos, trajectories, slide zips stay local)
+*.mp4
+*.npz
+*.zip
+slides/videos/
+
+# Generated lab transfer bundle
+/proj2_lab.tar.gz

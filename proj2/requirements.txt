@@ -1,0 +1,9 @@
+mujoco>=3.3
+numpy
+scipy
+torch            # CPU build is enough
+matplotlib
+# rendering only (render_p2.py, render_hazards.py)
+pillow
+imageio
+imageio-ffmpeg

@@ -1,0 +1,76 @@
+<!--
+  Asteroid 101955 Bennu (shape model from assets/bennu.stl) with the 10 cm, 1 kg box rover.
+  Same rover and options as scene.xml; only the asteroid is different.
+  Gravity is OFF here; we apply our own (mascon) gravity from Python.
+-->
+<mujoco model="bennu_hopper">
+
+  <option timestep="0.01" gravity="0 0 0" integrator="Euler"/>
+
+  <!-- Bennu is ~565 m across. znear = 1e-4 * 600 m = 6 cm near plane. -->
+  <statistic extent="600" center="0 0 0"/>
+
+  <visual>
+    <global offwidth="1280" offheight="720"/>
+    <map znear="0.0001" zfar="20"/>
+    <!-- Dim headlight + low side sun: light from the camera hides relief, raking light shows it. -->
+    <headlight ambient="0.02 0.02 0.02" diffuse="0.08 0.08 0.08" specular="0 0 0"/>
+    <quality shadowsize="8192"/>
+  </visual>
+
+  <asset>
+    <texture name="sky" type="skybox" builtin="flat" rgb1="0 0 0" rgb2="0 0 0"
+             mark="random" random="0.002" markrgb="1 1 1" width="1024" height="1024"/>
+    <material name="regolith" rgba="0.36 0.34 0.32 1" specular="0.05"/>
+    <!-- Height view: color = distance from the center (viridis, dark = low). Emission keeps
+         the night side readable. -->
+    <texture name="height_cmap" type="2d" file="assets/height_colormap.png"/>
+    <material name="height" texture="height_cmap" specular="0" emission="0.4"/>
+
+    <!-- 3000-face version of assets/bennu.stl (made by make_bennu_mesh.py). The SAME file
+         is used for polyhedron gravity in Python, so gravity and collision agree.
+         The STL is in km; scale converts to m.
+         inertia="shell" just avoids MuJoCo's volume-inertia checks; this geom is static
+         in the world body, so its inertia is never used.
+         MuJoCo collides against the CONVEX HULL of this mesh. The hull is at most 7.9 m
+         above the mesh surface (1.0% extra volume), which we accept as a stated
+         assumption: the collision surface fills in crater floors. -->
+    <mesh name="bennu" file="assets/bennu_3000.stl" scale="1000 1000 1000" inertia="shell"/>
+
+    <!-- Display-only copy of the same triangles with unshared vertices (flat shading) and
+         height texture coordinates. Made by make_bennu_visual.py; rerun it if the STL changes. -->
+    <mesh name="bennu_facets" file="assets/bennu_3000_facets.obj" scale="1000 1000 1000"
+          inertia="shell"/>
+  </asset>
+
+  <worldbody>
+    <light name="sun" directional="true" pos="0 0 0" dir="-1 0.6 -0.5"
+           diffuse="1.3 1.3 1.3" specular="0 0 0" castshadow="true"/>
+
+    <!-- ASTEROID: static mesh geom in the world body (body-fixed frame, spin axis = z).
+         This is the collision geom. It sits in group 3, hidden by default; the two
+         visual-only geoms below draw it instead (same triangles, no contacts).
+         Geom groups (viewer: number keys; Renderer: MjvOption.geomgroup):
+           2  faceted rock (shown by default)
+           4  height colors (hidden by default). To switch views, toggle 2 AND 4;
+              with both on the two surfaces z-fight. -->
+    <geom name="asteroid" type="mesh" mesh="bennu" material="regolith" group="3"/>
+    <geom name="asteroid_rock" type="mesh" mesh="bennu_facets" material="regolith"
+          group="2" contype="0" conaffinity="0"/>
+    <geom name="asteroid_height" type="mesh" mesh="bennu_facets" material="height"
+          group="4" contype="0" conaffinity="0"/>
+
+    <camera name="wide" pos="0 -1100 450" xyaxes="1 0 0 0 0.379 0.925"/>
+
+    <!-- ROVER: starts ~1 m above the north-pole surface (set in bennu_check.py too). -->
+    <body name="rover" pos="0 0 290">
+      <freejoint name="rover_free"/>
+      <inertial pos="0 0 0" mass="1" diaginertia="1.667e-3 1.667e-3 1.667e-3"/>
+      <geom name="rover_box" type="box" size="0.05 0.05 0.05" rgba="0.85 0.55 0.1 1"/>
+      <!-- oversized visual-only marker so the rover is visible in wide shots (group 1) -->
+      <geom name="rover_marker" type="sphere" size="6" group="1" contype="0" conaffinity="0"
+            rgba="1 0.45 0 0.9"/>
+      <camera name="chase" pos="0 -2 1" xyaxes="1 0 0 0 0.447 0.894" mode="trackcom"/>
+    </body>
+  </worldbody>
+</mujoco>

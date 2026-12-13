@@ -1,0 +1,220 @@
+\documentclass[journal]{IEEEtran}
+
+\usepackage{url}
+
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{siunitx}
+\usepackage{array}
+\usepackage{microtype}
+\usepackage{hyperref}
+\hypersetup{hidelinks}
+\usepackage{xcolor}
+\usepackage{array}
+\usepackage{booktabs, array}
+\usepackage{booktabs}
+\usepackage{adjustbox}
+\usepackage{longtable}
+
+\usepackage[style=ieee,maxnames=3,minnames=1]{biblatex}
+\addbibresource{ref.bib}
+
+% Placeholder marker for content still to come; delete before submitting.
+\newcommand{\TODO}[1]{\textcolor{red}{[TODO: #1]}}
+
+\begin{document}
+
+\title{Simulating Consequential Actions Under Uncertainty: A Hopping-Rover Simulator for Asteroid Bennu}
+
+
+\author{Kevin Angers}
+
+
+\maketitle
+
+
+\begin{abstract}
+Once a hopping rover leaves the surface of a small asteroid, gravity, rotation and surface
+contact decide where it lands. We build a MuJoCo simulator that adds polyhedron gravity
+for Bennu, rotating-frame dynamics, and calibrated contact. The simulator conserves the
+Jacobi integral to $<3\times10^{-5}$, and shows that rotation more than doubles the flight
+time of a 2~cm/s hop and makes the rover slide about 100~m toward the equator after
+landing. With the launch fixed, uncertain restitution and friction alone spread the
+final position over 42--210~m, and 14\% of hops fail to settle within 4~h.
+\end{abstract}
+
+\IEEEpeerreviewmaketitle
+
+\section{Introduction}
+Robots on other worlds must act with little human help, in environments only partly known
+before arrival. This is hardest when an action's outcome is uncertain and cannot be undone.
+Hopping on a small asteroid is an extreme case: gravity is so weak (about
+$7\times10^{-5}$~m/s$^2$ on Bennu) that wheels have little traction, but once launched a
+rover cannot change its path until it touches down. Errors in the assumed gravity, spin
+or surface properties become errors in where it lands, and a hop that is too fast leaves
+the body for good. This simulator is the environment in which Project~2 will decide when
+a hop is safe.
+
+\section{Related Work}
+Hayabusa2 deployed the MINERVA-II1 hopping rovers on Ryugu~\cite{yoshikawa2022minerva},
+and its MASCOT lander relocated using an internal mobility
+mechanism~\cite{mascot2021}. The Hedgehog rover studied internally actuated hopping for
+low-gravity bodies~\cite{hockman2017hedgehog}, and Li et al.~\cite{li2020hopping} model
+hopping rovers near rotating, irregular small bodies, our primary dynamics reference.
+Polyhedron gravity~\cite{werner1997polyhedron} gives the exact field of a constant-density
+shape model. Robot simulators such as MuJoCo~\cite{todorov2012mujoco} offer fast contact
+but assume uniform gravity in an inertial frame.
+
+\section{Method}
+\subsection{Concept of Operations}
+A 1~kg, 10~cm cubic rover on asteroid Bennu ($M = 7.329\times10^{10}$~kg~\cite{scheeres2019bennu},
+spin period 4.296~h~\cite{lauretta2019bennu}) launches itself with a commanded velocity,
+flies, bounces, and either settles (speed $<1$~mm/s for 20~s in contact) or escapes
+($r>1$~km and unbound) (Fig.~\ref{fig:conops}). The nominal hop is 2~cm/s at
+45$^\circ$ elevation toward local east, from 30$^\circ$\,N.
+
+\begin{figure}[t]
+    \centering
+    \includegraphics[width=\linewidth]{fig_conops.png}
+    \caption{Concept of operations, simulated: a 2~cm/s hop from 30$^\circ$\,N on rotating
+    Bennu ($\star$: launch, $\circ$: rest, 113~m away). (a) Whole asteroid. (b) Zoom on the
+    boxed launch region. (c) Height above the surface along the path: a 14~min first
+    flight, then 12 bounces toward the equator before settling.}
+    \label{fig:conops}
+\end{figure}
+
+\subsection{Dynamical Modeling}
+MuJoCo's gravity is set to zero and three models are added.
+\TODO{half a line on why MuJoCo replaced Isaac Sim from the proposal.}
+
+\textbf{Polyhedron gravity.} Bennu is a 3\,000-face shape model \TODO{cite} with density
+$\sigma = M/V$, also used for collision. Its exact field~\cite{werner1997polyhedron} is
+\begin{equation}
+\mathbf a_g(\mathbf r) = -G\sigma\textstyle\sum_{e} L_e\,\mathbf E_e\mathbf r_e
++ G\sigma\sum_{f}\omega_f\,\mathbf F_f\mathbf r_f ,
+\end{equation}
+summed over edges and faces, with edge factors $L_e$, face solid angles $\omega_f$, and
+normal dyads $\mathbf E_e$, $\mathbf F_f$.
+
+\textbf{Rotating frame.} We simulate in the asteroid-fixed frame with constant spin
+$\boldsymbol\omega$, applying before each step
+\begin{equation}
+\ddot{\mathbf r} = \mathbf a_g(\mathbf r) - 2\boldsymbol\omega\times\mathbf v
+- \boldsymbol\omega\times(\boldsymbol\omega\times\mathbf r).
+\label{eq:eom}
+\end{equation}
+On Bennu these terms are not small: equatorial centrifugal acceleration is 2/3 of gravity,
+and Coriolis at 10~cm/s exceeds it.
+
+\textbf{Calibrated contact.} Contact is a push-only spring-damper with fixed frequency
+and damping ratio $\zeta$. Because the rover separates when the contact force reaches
+zero, restitution $e(\zeta)$ has a closed form, which we invert so that $e$ and Coulomb
+friction $\mu$ are sampled directly as physical parameters.
+
+\subsection{Analysis}
+Plain energy is not conserved in the rotating frame, but the Jacobi integral
+\begin{equation}
+J = \tfrac12|\mathbf v|^2 + \Phi(\mathbf r),\qquad
+\Phi = U(\mathbf r) - \tfrac12|\boldsymbol\omega\times\mathbf r|^2,
+\label{eq:jacobi}
+\end{equation}
+is, since Coriolis does no work. A resting rover feels effective gravity $-\nabla\Phi$,
+so its effective slope $\beta$ is the angle between $-\nabla\Phi$ and the surface normal,
+and it slides when $\tan\beta>\mu$. We assume constant density, constant spin about $z$,
+no solar perturbations, and collision with the mesh's convex hull.
+
+\section{Results}
+\subsection{Experiment 1: Validation}
+We fly the rover for 1~h without contact and compare against DOP853~\cite{hairer1993ode}
+at tolerance $10^{-12}$. With Bennu gravity and rotation~\eqref{eq:eom}, position error
+converges at first order in $\Delta t$ (2.9~cm at 0.1~s) and $J$ is held to
+$<3\times10^{-5}$, while plain energy changes by over 100\% (Fig.~\ref{fig:validation}),
+so a naive energy check would wrongly flag the simulation. A non-rotating sphere gives the
+same convergence with bounded energy error, and drop and slide tests match the contact
+law within 0.025 in $e$ and 3\% in $\mu g$ (Appendix).
+
+\begin{figure}[t]
+    \centering
+    \includegraphics[width=\linewidth]{fig1b_rotating.png}
+    \caption{Validation in Bennu's rotating frame. (a) Position error against DOP853 for
+    three timesteps. (b) $J$ (solid) is conserved; plain energy (dashed) is not.}
+    \label{fig:validation}
+\end{figure}
+
+\subsection{Experiment 2: Irregular Gravity and Rotation}
+The nominal hop is flown under \{sphere, Bennu\} $\times$ \{non-rotating, rotating\}
+with identical launch and contact ($e=\mu=0.5$) (Fig.~\ref{fig:exp2}). Against the
+sphere, non-rotating baseline, irregular gravity alone lengthens the first flight by 19\%;
+rotation alone by 2.19$\times$; both together by 2.65$\times$, landing 10.3~m from the
+baseline. After landing, rotation raises the effective slope from 4.3$^\circ$ to
+24.2$^\circ$, near the friction angle of 26.6$^\circ$, and the rover slides about 100~m
+toward the equator, against 10--17~m without rotation. This matches Bennu's equatorial
+ridge \TODO{cite}, and shows that predicting the first touchdown is not enough.
+
+\begin{figure}[t]
+    \centering
+    \includegraphics[width=\linewidth]{fig2_gravity_rotation.png}
+    \caption{One hop under four models. (a) Ground track ($\star$ launch, $\times$ first
+    touchdown, $\circ$ rest). (b) Height during the first flight.}
+    \label{fig:exp2}
+\end{figure}
+
+\subsection{Experiment 3: Contact Uncertainty}
+The rotating-Bennu hop of Experiment~2 is repeated 50 times with the launch fixed and
+$e\sim U[0.2,0.8]$, $\mu\sim U[0.1,0.9]$ and initial attitude drawn at random
+(Fig.~\ref{fig:exp3}). The first touchdown is identical in every run (13.5~m from the site,
+to 1~cm), so all spread enters at contact. The 43 runs that settle come to rest
+42--210~m from the site (median 109~m, interquartile range 52~m, about 4$\times$ the first
+flight's range). The full range is over 20 times the $\sim$7~m by which irregular gravity
+changed the rest distance in Experiment~2. Travel
+decreases with friction (correlation $-0.54$) and increases with restitution ($+0.39$),
+but the scatter at any one $\mu$ is large, since which corner of the box strikes first
+also matters. The other 7 runs are still moving after 4~h: five have $\mu\le0.22$, too
+little to hold the rover on the 5--13$^\circ$ effective slopes that remain near the
+equator, and two are still bouncing with $e\ge0.73$. Even with the launch fixed exactly,
+the outcome of a hop cannot be predicted without knowing the surface.
+
+\begin{figure}[t]
+    \centering
+    \includegraphics[width=\linewidth]{fig3_monte_carlo.png}
+    \caption{50 identical hops on rotating Bennu with random $e$, $\mu$ and initial
+    attitude. (a) Final positions colored by $\mu$ (hollow: still moving at 4~h); all runs
+    share the first touchdown ($\times$). (b) Rest distance against $\mu$, colored by $e$.}
+    \label{fig:exp3}
+\end{figure}
+
+\section{Conclusion}
+Adding polyhedron gravity, rotating-frame dynamics and calibrated contact to MuJoCo
+produces a validated hopping simulator in which rotation dominates hop outcomes on Bennu.
+The ballistic flight is predictable, but uncertain restitution and friction spread a
+hop's outcome over more than 150~m and can leave the rover unable to stop. Project~2 will
+build on this simulator with a rover that estimates $e$ and $\mu$ from its own bounces
+before choosing hops.
+
+\section*{Use of Generative AI}
+% Not counted in the 2-page limit.
+\TODO{describe how GenAI was used; attach chat history.}
+
+\section*{Appendix}
+\begin{figure}[h]
+    \centering
+    \includegraphics[width=\linewidth]{fig1_validation.png}
+    \caption{Validation on a non-rotating sphere: first-order position error and bounded
+    energy error.}
+    \label{fig:app_sphere}
+\end{figure}
+
+\begin{figure}[h]
+    \centering
+    \includegraphics[width=\linewidth]{fig_contact.png}
+    \caption{Contact calibration. (a) Restitution against damping ratio: MuJoCo (markers),
+    push-only prediction (solid), textbook formula (dotted). (b) Sliding deceleration
+    against $\mu g$.}
+    \label{fig:app_contact}
+\end{figure}
+
+\printbibliography
+
+\end{document}
