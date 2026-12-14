@@ -16,12 +16,18 @@ handed its next action as soon as its own hop finishes.
 Writes proj2/out/runs/<name>/: config.json, log.csv (one row per update), policy.pt
 (latest), policy_<hops>.pt (every --save-every updates). Training stops at --hops or
 --hours, whichever comes first, and always saves on exit (also on Ctrl-C).
+
+Videos: before training, every --video-every updates and at the end, render_policy.py
+runs in the background and writes videos/<checkpoint>.mp4 (same missions every time;
+output in videos/render.log). A video is skipped if the previous one is still rendering.
+--video-every 0 turns this off.
 """
 import argparse
 import csv
 import dataclasses
 import json
 import os
+import subprocess
 import sys
 import time
 from collections import deque
@@ -183,6 +189,44 @@ def ppo_update(model, opt, batch, args):
     return np.mean(stats, axis=0)
 
 
+# --- videos -----------------------------------------------------------------------------
+class VideoJobs:
+    """Runs render_policy.py in its own process, one at a time, so that rendering never
+    blocks or crashes training."""
+
+    def __init__(self, run_dir):
+        self.run_dir, self.proc, self.name = run_dir, None, None
+        os.makedirs(os.path.join(run_dir, "videos"), exist_ok=True)
+
+    def start(self, checkpoint):
+        if self.proc is not None and self.proc.poll() is None:
+            print(f"video of {checkpoint} skipped: {self.name} is still rendering", flush=True)
+            return
+        self.report()
+        self.name = checkpoint
+        with open(os.path.join(self.run_dir, "videos", "render.log"), "a") as f:
+            # own session: Ctrl-C on the trainer does not kill a half-finished video
+            self.proc = subprocess.Popen(
+                [sys.executable, "-u", os.path.join(HERE, "render_policy.py"),
+                 "--run", os.path.abspath(self.run_dir), "--checkpoint", checkpoint],
+                stdout=f, stderr=subprocess.STDOUT, start_new_session=True)
+
+    def report(self):
+        if self.proc is not None and self.proc.poll() not in (None, 0):
+            print(f"video of {self.name} failed; see {self.run_dir}/videos/render.log", flush=True)
+        self.proc = None
+
+    def wait(self, timeout=1800):
+        if self.proc is None:
+            return
+        try:
+            self.proc.wait(timeout)
+        except subprocess.TimeoutExpired:
+            print(f"video of {self.name} is still rendering; not waiting for it", flush=True)
+            return
+        self.report()
+
+
 # --- main loop --------------------------------------------------------------------------
 def main():
     ap = argparse.ArgumentParser()
@@ -193,6 +237,7 @@ def main():
     ap.add_argument("--hours", type=float, default=1e9, help="wall-clock limit")
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--rebound-aware", action="store_true", help="gate attitude control during rebounds")
+    ap.add_argument("--residual", action="store_true", help="learn a correction to the tuned baseline")
     ap.add_argument("--no-wheels", action="store_true")
     ap.add_argument("--no-heightmap", action="store_true")
     ap.add_argument("--no-history", action="store_true")
@@ -208,13 +253,14 @@ def main():
     ap.add_argument("--vf-coef", type=float, default=0.5)
     ap.add_argument("--ent-coef", type=float, default=0.003)
     ap.add_argument("--save-every", type=int, default=20, help="updates between kept checkpoints")
+    ap.add_argument("--video-every", type=int, default=20, help="updates between videos, 0 for none")
     args = ap.parse_args()
 
     torch.manual_seed(args.seed)
     torch.set_num_threads(2)                     # leave the cores to the simulation workers
     cfg = EnvConfig(**MISSIONS[args.mission], use_wheels=not args.no_wheels, use_heightmap=not args.no_heightmap,
                     rebound_aware=args.rebound_aware and not args.no_wheels,
-                    use_history=not args.no_history, privileged_actor=args.privileged,
+                    use_history=not args.no_history, privileged_actor=args.privileged, residual=args.residual,
                     noise=ActuationNoise.none() if args.no_noise else ActuationNoise())
     out = os.path.join(RUNS, args.name)
     os.makedirs(out, exist_ok=True)
@@ -234,6 +280,11 @@ def main():
     log = csv.writer(log_f)
     log.writerow(["update", "hops", "episodes", "wall_h", "return", "success", "final_dist",
                   "hops_per_ep", "fail", "pg_loss", "vf_loss", "entropy", "kl", "std", "hops_per_s"])
+
+    videos = VideoJobs(out) if args.video_every > 0 else None
+    if videos:                                    # the untrained policy, for comparison
+        torch.save(model.state_dict(), os.path.join(out, "policy_0.pt"))
+        videos.start("policy_0.pt")
 
     t_start = time.time()
     cur = envs.reset()
@@ -300,8 +351,17 @@ def main():
                   f"return {row[4]:+.2f} success {row[5]:.2f} final {row[6]:.2f} m hops/ep {row[7]:.1f} "
                   f"fail {row[8]:.2f} | kl {kl:.4f} std {row[13]:.2f} | {row[14]:.1f} hops/s", flush=True)
             torch.save(model.state_dict(), os.path.join(out, "policy.pt"))
-            if update % args.save_every == 0:
+            video_due = videos is not None and update % args.video_every == 0
+            if update % args.save_every == 0 or video_due:
                 torch.save(model.state_dict(), os.path.join(out, f"policy_{hops}.pt"))
+            if video_due:
+                videos.start(f"policy_{hops}.pt")
+        if videos:                                # reached the limit: video of the final policy
+            videos.wait()
+            torch.save(model.state_dict(), os.path.join(out, f"policy_{hops}.pt"))
+            if not os.path.exists(os.path.join(out, "videos", f"policy_{hops}.mp4")):
+                videos.start(f"policy_{hops}.pt")
+                videos.wait()
     except KeyboardInterrupt:
         print("interrupted, saving")
     finally:

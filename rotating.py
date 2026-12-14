@@ -22,9 +22,18 @@ BENNU_PERIOD = 4.296 * 3600                                  # s (Lauretta et al
 BENNU_OMEGA = np.array([0.0, 0.0, 2 * np.pi / BENNU_PERIOD])  # rad/s, about body z
 
 
+def _cross(a, b):
+    """np.cross, with a fast path for two (3,) arrays (called every simulation step)."""
+    if getattr(a, "shape", None) == (3,) and getattr(b, "shape", None) == (3,):
+        a0, a1, a2 = a.tolist()
+        b0, b1, b2 = b.tolist()
+        return np.array((a1 * b2 - a2 * b1, a2 * b0 - a0 * b2, a0 * b1 - a1 * b0))
+    return np.cross(a, b)
+
+
 def fictitious_accel(r, v, omega):
     """Coriolis + centrifugal acceleration in the rotating frame [m/s^2]."""
-    return -2 * np.cross(omega, v) - np.cross(omega, np.cross(omega, r))
+    return -2 * _cross(omega, v) - _cross(omega, _cross(omega, r))
 
 
 def jacobi(r, v, gravity, omega):

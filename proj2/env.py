@@ -101,6 +101,8 @@ class EnvConfig:
     episodes_per_terrain: int = 4             # reuse a patch (and the rover's rest pose)
     randomize_terrain: bool = True
     independent_episodes: bool = False  # fresh seeded scenarios for paired evaluation
+    residual: bool = False              # actions are corrections added to tuned_action()
+    residual_scale: float = 0.25        # largest correction, in action units
 
 
 MISSIONS = {
@@ -333,6 +335,8 @@ class BennuHopEnv:
 
     def step(self, a):
         a = np.clip(np.asarray(a, float), -1, 1)
+        if self.cfg.residual:
+            a = np.clip(self.tuned_action() + self.cfg.residual_scale * a, -1, 1)
         p0 = self._xy()
         d0 = np.linalg.norm(self.goal - p0)
         limit = self.cfg.deadline
