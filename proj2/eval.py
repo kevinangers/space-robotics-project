@@ -187,7 +187,12 @@ def main():
     ap.add_argument("--ood", action="store_true", help="parameters outside the training ranges")
     ap.add_argument("--plot", action="store_true")
     ap.add_argument("--out", default=OUT, help="evaluation directory")
+    ap.add_argument("--validation", action="store_true", help="fresh scenarios on training sites")
     args = ap.parse_args()
+    if args.validation:
+        global EVAL_SEED
+        EVAL_SEED = 873421
+        args.out = os.path.join(args.out, "validation")
     if args.episodes <= 0 or args.workers <= 0:
         ap.error("Episodes and workers must be positive.")
     OUT = os.path.join(args.out, args.mission)
@@ -200,7 +205,7 @@ def main():
     mission = dataclasses.replace(EnvConfig(rebound_aware=args.rebound_aware), **MISSIONS[args.mission])
     extra = {key: getattr(mission, key) for key in ("goal_range", "deadline", "tolerance",
              "g_scale_range", "structured", "strict_routes", "max_hops", "blocked_goal_frac")}
-    extra["sites"] = tuple(TEST_SITES)
+    extra["sites"] = tuple(TRAIN_SITES if args.validation else TEST_SITES)
     if args.ood:
         extra.update(OOD)
     if args.gravity_stress:

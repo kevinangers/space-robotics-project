@@ -167,7 +167,7 @@ def ppo_update(model, opt, batch, args):
     ret = torch.as_tensor(ret)
     n = len(obs)
     stats = []
-    for _ in range(args.epochs):
+    for epoch in range(args.epochs):
         perm = torch.randperm(n)
         for s in range(0, n, args.minibatch):
             idx = perm[s:s + args.minibatch]
@@ -186,7 +186,14 @@ def ppo_update(model, opt, batch, args):
             with torch.no_grad():
                 kl = (logp_old[idx] - logp).mean().item()
             stats.append((pg.item(), vf.item(), ent.item(), kl))
-    return np.mean(stats, axis=0)
+        if args.target_kl:
+            with torch.no_grad():
+                # Full rollout, measured after this epoch, including any in-flight samples.
+                log_ratio = model.dist(va, ia).log_prob(acts).sum(-1) - logp_old
+                approx_kl = (log_ratio.expm1() - log_ratio).mean().item()
+                if approx_kl >= args.target_kl:
+                    break
+    return (*np.mean(stats, axis=0), epoch + 1, approx_kl if args.target_kl else float("nan"))
 
 
 # --- videos -----------------------------------------------------------------------------
@@ -254,13 +261,19 @@ def main():
     ap.add_argument("--ent-coef", type=float, default=0.003)
     ap.add_argument("--save-every", type=int, default=20, help="updates between kept checkpoints")
     ap.add_argument("--video-every", type=int, default=20, help="updates between videos, 0 for none")
+    ap.add_argument("--init-std", type=float, default=np.exp(-0.5), help="initial policy std, before clipping")
+    ap.add_argument("--residual-scale", type=float, default=0.25)
+    ap.add_argument("--target-kl", type=float, default=0., help="stop PPO epochs after reaching this approximate KL, 0 disables")
     args = ap.parse_args()
+    if not (0 < args.init_std < np.inf and 0 < args.residual_scale <= 1 and 0 <= args.target_kl < np.inf):
+        ap.error("Invalid init-std, residual-scale or target-kl")
 
     torch.manual_seed(args.seed)
     torch.set_num_threads(2)                     # leave the cores to the simulation workers
     cfg = EnvConfig(**MISSIONS[args.mission], use_wheels=not args.no_wheels, use_heightmap=not args.no_heightmap,
                     rebound_aware=args.rebound_aware and not args.no_wheels,
                     use_history=not args.no_history, privileged_actor=args.privileged, residual=args.residual,
+                    residual_scale=args.residual_scale,
                     noise=ActuationNoise.none() if args.no_noise else ActuationNoise())
     out = os.path.join(RUNS, args.name)
     os.makedirs(out, exist_ok=True)
@@ -270,6 +283,8 @@ def main():
     probe = BennuHopEnv.__new__(BennuHopEnv)
     BennuHopEnv.__init__(probe, cfg)                # only for the key lists
     model = ActorCritic(probe.actor_keys, probe.critic_keys)
+    with torch.no_grad():
+        model.log_std.fill_(float(np.log(args.init_std)))
     opt = torch.optim.Adam(model.parameters(), lr=args.lr)
     json.dump(dict(args=vars(args), env=dataclasses.asdict(cfg), actor_keys=probe.actor_keys,
                    critic_keys=probe.critic_keys), open(os.path.join(out, "config.json"), "w"), indent=1)
@@ -279,7 +294,8 @@ def main():
     log_f = open(os.path.join(out, "log.csv"), "w", newline="")
     log = csv.writer(log_f)
     log.writerow(["update", "hops", "episodes", "wall_h", "return", "success", "final_dist",
-                  "hops_per_ep", "fail", "pg_loss", "vf_loss", "entropy", "kl", "std", "hops_per_s"])
+                  "hops_per_ep", "fail", "pg_loss", "vf_loss", "entropy", "kl", "std", "hops_per_s",
+                  "epochs_used", "end_kl", "std_x", "std_y", "std_el", "std_tilt", "std_yaw"])
 
     videos = VideoJobs(out) if args.video_every > 0 else None
     if videos:                                    # the untrained policy, for comparison
@@ -337,14 +353,14 @@ def main():
                 advs.append(adv)
                 rets.append(ret)
             segments, n_seg = [], 0
-            pg, vf, ent, kl = ppo_update(model, opt, (obs, acts, logps, np.concatenate(advs),
+            pg, vf, ent, kl, used, end_kl = ppo_update(model, opt, (obs, acts, logps, np.concatenate(advs),
                                                        np.concatenate(rets)), args)
             update += 1
             wall = time.time() - t_start
             R = np.array(recent) if recent else np.full((1, 5), np.nan)
             row = [update, hops, episodes, wall / 3600, R[:, 0].mean(), R[:, 1].mean(), R[:, 2].mean(),
                    R[:, 3].mean(), R[:, 4].mean(), pg, vf, ent, kl, model.log_std.exp().mean().item(),
-                   hops / wall]
+                   hops / wall, used, end_kl, *model.log_std.detach().exp().tolist()]
             log.writerow([f"{x:.5g}" if isinstance(x, float) else x for x in row])
             log_f.flush()
             print(f"[{args.name}] upd {update:4d} hops {hops:7d} eps {episodes:6d} {wall / 3600:5.2f} h | "
